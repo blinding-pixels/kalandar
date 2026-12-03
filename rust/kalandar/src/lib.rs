@@ -35,12 +35,15 @@ pub use tokenizer::*;
 pub use types::*;
 
 #[cfg(feature = "onnx")]
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 #[cfg(feature = "onnx")]
 #[derive(Debug, Clone)]
 pub struct CaptureParser {
-    manifest: CaptureParserArtifactManifest,
+    runtime: Arc<capture_spans::CaptureParserRuntime>,
 }
 
 #[cfg(feature = "onnx")]
@@ -48,7 +51,9 @@ impl CaptureParser {
     pub fn new(resource_root: impl Into<PathBuf>) -> Result<Self, CaptureParserError> {
         let manifest =
             load_capture_parser_artifact_manifest_from_root(resource_root.into().as_path())?;
-        Ok(Self { manifest })
+        Ok(Self {
+            runtime: Arc::new(capture_spans::CaptureParserRuntime::new(manifest)),
+        })
     }
 
     pub fn with_manifest_sha256(
@@ -59,14 +64,24 @@ impl CaptureParser {
             resource_root.into().as_path(),
             manifest_sha256,
         )?;
-        Ok(Self { manifest })
+        Ok(Self {
+            runtime: Arc::new(capture_spans::CaptureParserRuntime::new(manifest)),
+        })
     }
 
     pub fn resource_root(&self) -> &Path {
-        self.manifest.root.as_path()
+        self.runtime.manifest.root.as_path()
+    }
+
+    pub fn warm_up(&self) -> Result<(), CaptureParserError> {
+        self.runtime.warm_up()
+    }
+
+    pub fn last_error_detail(&self) -> Option<String> {
+        self.runtime.last_error_detail()
     }
 
     pub fn preview_capture(&self, request: CapturePreviewRequest) -> CapturePreviewResult {
-        preview_runtime::preview_capture(&self.manifest, request)
+        preview_runtime::preview_capture(&self.runtime, request)
     }
 }

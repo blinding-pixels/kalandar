@@ -100,17 +100,58 @@ impl ScheduleOutput {
     }
 }
 
+pub fn parse_timezone(value: &str) -> Option<Tz> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("utc") {
+        return Some(Tz::UTC);
+    }
+    trimmed.parse::<Tz>().ok()
+}
+
+pub fn validate_request_context(
+    request: &CapturePreviewRequest,
+) -> Result<(), (&'static str, &'static str)> {
+    if parse_timezone(&request.timezone).is_none() {
+        return Err((
+            "capture-timezone-invalid",
+            "Capture preview needs a known time zone.",
+        ));
+    }
+    if let Some(iso) = request
+        .now_iso
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        if chrono::DateTime::parse_from_rfc3339(iso).is_err() {
+            return Err((
+                "capture-timestamp-invalid",
+                "Capture preview needs a valid ISO-8601 timestamp.",
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub fn context_for(request: &CapturePreviewRequest) -> Context {
     let now = request
         .now_iso
         .as_deref()
-        .and_then(|iso| iso.parse::<chrono::DateTime<chrono::Utc>>().ok())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .and_then(|iso| chrono::DateTime::parse_from_rfc3339(iso).ok())
+        .map(|dt| dt.with_timezone(&chrono::Utc))
         .unwrap_or_else(chrono::Utc::now);
-    let zone: Tz = request.timezone.parse().unwrap_or(Tz::UTC);
-    let settings = Settings {
-        locale: request.locale.clone(),
-        ..settings_for(request)
-    };
+    let zone = parse_timezone(&request.timezone).unwrap_or(Tz::UTC);
+    let mut settings = settings_for(request);
+    if let Some(locale) = request
+        .locale
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        settings.locale = Some(locale.to_string());
+    }
     Context::new(now, zone).with_settings(settings)
 }
 

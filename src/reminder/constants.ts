@@ -73,7 +73,6 @@ export const PHRASE_CORRECTIONS: Array<[RegExp, string]> = [
 
 export const PREFIX_FILLER_PATTERNS: RegExp[] = [
   /^(?:\p{Emoji}|\p{Emoji_Modifier}|\p{Emoji_Component}|\uFE0F|\u200D|\s|[!?.,:;-])+/u,
-  /^\s*hey siri i mean claude\b[\s,:-]*/i,
   /^\s*(?:hey|yo|pls|please)\b[\s,:-]*/i,
 ];
 

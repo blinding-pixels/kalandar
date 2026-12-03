@@ -1,4 +1,4 @@
-use super::intent::{classify_intent_embedded, IntentKind};
+use super::intent::{classify_intent_embedded, IntentKind, IntentRoute};
 use super::{
     js::{self, normalize_whitespace, replace_all},
     postprocess::finalize_task_title,
@@ -10,7 +10,7 @@ use super::{
 };
 use crate::capture_spans::CaptureSpanSource;
 use fancy_regex::{Captures, Regex};
-use kalandar_dates::capture::{capture_schedule, CaptureKind, Context};
+use kalandar_dates::capture::{capture_schedule, CaptureKind, Context, LabelledSpan};
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
@@ -19,11 +19,6 @@ pub struct TaskParseOutput {
     pub warnings: Vec<CapturePreviewWarning>,
     pub schedule: Option<PreviewSchedule>,
 }
-
-const DEFAULT_KNOWN_ASSIGNEES: [&str; 17] = [
-    "alex", "diego", "jake", "james", "jamie", "jen", "jester", "john", "lee", "mark", "mike",
-    "maria", "nate", "priya", "rachel", "sam", "sarah",
-];
 
 const DURATION_TOKEN: &str = r"\d+\s*(?:minutes?|mins?|hours?|hrs?)";
 const PERSON_TOKEN: &str = r"(?:@[a-z0-9_.+-]+|[A-Z][a-z]+(?:[-'][A-Z][a-z]+)?(?:\s+[A-Z][a-z]+(?:[-'][A-Z][a-z]+)?)?|[a-z]+)";
@@ -131,16 +126,27 @@ pub fn parse_task_preview(
     text: &str,
     request: &CapturePreviewRequest,
     spans: &dyn CaptureSpanSource,
+    routed_intent: Option<IntentRoute>,
 ) -> TaskParseOutput {
     let mut ctx = create_task_parse_context(text, request);
-    priority_pass(&mut ctx);
-    status_pass(&mut ctx);
-    schedule_pass(&mut ctx, spans);
+    let labelled = spans.schedule_spans(CaptureKind::Task, &ctx.raw_input);
+    match labelled.as_deref() {
+        Some(model_spans) if !model_spans.is_empty() => {
+            schedule_pass_with(&mut ctx, Some(model_spans));
+            priority_pass(&mut ctx);
+            status_pass(&mut ctx);
+        }
+        _ => {
+            priority_pass(&mut ctx);
+            status_pass(&mut ctx);
+            schedule_pass_with(&mut ctx, labelled.as_deref());
+        }
+    }
     tags_pass(&mut ctx);
     project_pass(&mut ctx);
     assignee_pass(&mut ctx);
     title_pass(&mut ctx);
-    finalize_task_parse_context(ctx)
+    finalize_task_parse_context(ctx, routed_intent)
 }
 
 fn create_task_parse_context<'a>(
@@ -174,14 +180,8 @@ fn status_pass(ctx: &mut TaskParseContext) {
     }
 }
 
-fn schedule_pass(ctx: &mut TaskParseContext, spans: &dyn CaptureSpanSource) {
-    let labelled = spans.schedule_spans(CaptureKind::Task, &ctx.working);
-    let found = capture_schedule(
-        &ctx.working,
-        CaptureKind::Task,
-        labelled.as_deref(),
-        &ctx.context,
-    );
+fn schedule_pass_with(ctx: &mut TaskParseContext, labelled: Option<&[LabelledSpan]>) {
+    let found = capture_schedule(&ctx.working, CaptureKind::Task, labelled, &ctx.context);
     let ScheduleOutput {
         remaining,
         texts,
@@ -234,9 +234,12 @@ fn title_pass(ctx: &mut TaskParseContext) {
     ctx.fields.title = build_task_title(&ctx.working);
 }
 
-fn build_task_warnings(ctx: &TaskParseContext) -> Vec<CapturePreviewWarning> {
+fn build_task_warnings(
+    ctx: &TaskParseContext,
+    routed_intent: Option<IntentRoute>,
+) -> Vec<CapturePreviewWarning> {
     let mut warnings = Vec::new();
-    let route = classify_intent_embedded(&ctx.raw_input);
+    let route = routed_intent.unwrap_or_else(|| classify_intent_embedded(&ctx.raw_input));
     let mismatch = match route.intent {
         IntentKind::Calendar => Some((
             "intent_mismatch_calendar",
@@ -297,8 +300,11 @@ fn build_task_warnings(ctx: &TaskParseContext) -> Vec<CapturePreviewWarning> {
     warnings
 }
 
-fn finalize_task_parse_context(ctx: TaskParseContext) -> TaskParseOutput {
-    let task_warnings = build_task_warnings(&ctx);
+fn finalize_task_parse_context(
+    ctx: TaskParseContext,
+    routed_intent: Option<IntentRoute>,
+) -> TaskParseOutput {
+    let task_warnings = build_task_warnings(&ctx, routed_intent);
     let mut warnings = ctx.warnings;
     warnings.extend(task_warnings);
     let recurrence_exceptions =
@@ -680,11 +686,11 @@ fn extract_project(input: &str) -> (Option<String>, String) {
 }
 
 fn get_known_assignee_set(values: Option<&[String]>) -> BTreeSet<String> {
-    let seed = match values {
-        Some(values) => values.iter().map(String::as_str).collect::<Vec<_>>(),
-        None => DEFAULT_KNOWN_ASSIGNEES.to_vec(),
+    let Some(values) = values else {
+        return BTreeSet::new();
     };
-    seed.into_iter()
+    values
+        .iter()
         .map(|value| js::trim(value).to_lowercase())
         .filter(|value| !value.is_empty())
         .collect()
@@ -721,7 +727,7 @@ fn extract_assignees(
     }
 
     let contextual_with_lead = CONTEXTUAL_WITH_LEAD.get_or_init(|| {
-        js::regex(r"(?i)^\s*(?:meeting|meet(?:ing)?|sync|chat|coffee|lunch|dinner|breakfast|call|review)\s+with\b")
+        js::regex(r"(?i)^\s*(?:meeting|meet(?:ing)?|sync|chat|coffee|lunch|dinner|breakfast|call|review|(?:in\s+)?conversation|discussion|talk|interview|catch[\s-]?up|session)\s+with\b")
     });
     let [to_clause, for_clause, with_clause] = CLAUSES.get_or_init(|| {
         let boundary = temporal_boundary();

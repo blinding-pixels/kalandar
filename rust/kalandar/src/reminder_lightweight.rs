@@ -2,10 +2,10 @@ use super::{
     js::{self, normalize_whitespace, replace_first},
     postprocess::finalize_reminder_title,
     recurrence_exceptions::{classify_recurrence_exception, to_recurrence_exceptions},
-    schedule::{context_for, settings_for, ScheduleOutput},
+    schedule::{context_for, ScheduleOutput},
     CapturePreviewReminderDraft, CapturePreviewRequest, CapturePreviewWarning, PreviewSchedule,
 };
-use crate::capture_spans::CaptureSpanSource;
+use crate::capture_spans::{CaptureSpanSource, TextSpan};
 use fancy_regex::Regex;
 use kalandar_dates::capture::{capture_schedule, CaptureKind};
 use std::sync::OnceLock;
@@ -22,24 +22,28 @@ pub fn parse_reminder_preview(
     spans: &dyn CaptureSpanSource,
 ) -> ReminderParseOutput {
     let original = normalize_whitespace(text);
-    let context = context_for(request).with_settings(settings_for(request));
-    let (found, title) = match spans.schedule_spans(CaptureKind::Reminder, &original) {
+    let context = context_for(request);
+    let (found, location, title) = match spans.schedule_spans(CaptureKind::Reminder, &original) {
         Some(labelled) => {
-            let found = ScheduleOutput::new(
-                capture_schedule(&original, CaptureKind::Reminder, Some(&labelled), &context),
-                &original,
-            );
-            let title = finalize_reminder_title(&prefix_pass(&found.remaining));
-            (found, title)
+            let capture =
+                capture_schedule(&original, CaptureKind::Reminder, Some(&labelled), &context);
+            let schedule_spans = capture.spans.clone();
+            let location_spans = spans.location_spans();
+            let location = extract_model_location(&location_spans, &schedule_spans);
+            let removed_spans = collect_removed_spans(&schedule_spans, &location_spans);
+            let remaining = remove_byte_spans(&original, &removed_spans);
+            let schedule_removed = !schedule_spans.is_empty();
+            let found = ScheduleOutput::new(capture, &original);
+            let title = finalize_reminder_title(&prefix_pass(&remaining), schedule_removed);
+            (found, location, title)
         }
         None => {
             let working = prefix_pass(&original);
-            let found = ScheduleOutput::new(
-                capture_schedule(&working, CaptureKind::Reminder, None, &context),
-                &working,
-            );
-            let title = finalize_reminder_title(&found.remaining);
-            (found, title)
+            let capture = capture_schedule(&working, CaptureKind::Reminder, None, &context);
+            let schedule_removed = !capture.spans.is_empty();
+            let found = ScheduleOutput::new(capture, &working);
+            let title = finalize_reminder_title(&found.remaining, schedule_removed);
+            (found, None, title)
         }
     };
 
@@ -69,12 +73,96 @@ pub fn parse_reminder_preview(
             recurrence_end_text: found.texts.recurrence_end,
             recurrence_exceptions,
             recurrence_window_text: found.texts.recurrence_window,
-            location: None,
+            location,
             context_hint,
         },
         warnings,
         schedule: found.schedule,
     }
+}
+
+fn normalize_location_text(text: &str) -> Option<String> {
+    static PREFIX: OnceLock<Regex> = OnceLock::new();
+    static QUOTES: OnceLock<Regex> = OnceLock::new();
+    static TRAILING: OnceLock<Regex> = OnceLock::new();
+    let trimmed = js::trim(text);
+    let without_prefix = replace_first(
+        PREFIX.get_or_init(|| js::regex(r"(?i)^(?:at|in|on|@)\s+")),
+        trimmed,
+        "",
+    );
+    let unquoted = js::replace_all(
+        QUOTES.get_or_init(|| js::regex(r#"^["']+|["']+$"#)),
+        &without_prefix,
+        "",
+    );
+    let stripped = js::replace_all(
+        TRAILING.get_or_init(|| js::regex(r"[ ,;:.]+$")),
+        &unquoted,
+        "",
+    );
+    let normalized = normalize_whitespace(&stripped);
+    (!normalized.is_empty()).then_some(normalized)
+}
+
+fn is_valid_model_location(span: &TextSpan) -> bool {
+    static TRIGGER: OnceLock<Regex> = OnceLock::new();
+    js::test(
+        TRIGGER.get_or_init(|| {
+            js::regex(r"(?i)^(?:(?:at|in|on|near|by)\s+|@|when\s+(?:i|we)\s+(?:get|arrive|reach|leave))")
+        }),
+        js::trim(&span.text),
+    )
+}
+
+fn extract_model_location(
+    location_spans: &[TextSpan],
+    schedule_spans: &[kalandar_dates::capture::ScheduleSpan],
+) -> Option<String> {
+    location_spans
+        .iter()
+        .filter(|span| {
+            is_valid_model_location(span)
+                && !schedule_spans
+                    .iter()
+                    .any(|sched| span.start < sched.end && sched.start < span.end)
+        })
+        .find_map(|span| normalize_location_text(&span.text))
+}
+
+fn collect_removed_spans(
+    schedule_spans: &[kalandar_dates::capture::ScheduleSpan],
+    location_spans: &[TextSpan],
+) -> Vec<(usize, usize)> {
+    let mut removed: Vec<(usize, usize)> = schedule_spans
+        .iter()
+        .map(|span| (span.start, span.end))
+        .collect();
+    if let Some(location) = location_spans.iter().find(|span| {
+        is_valid_model_location(span)
+            && !schedule_spans
+                .iter()
+                .any(|sched| span.start < sched.end && sched.start < span.end)
+    }) {
+        removed.push((location.start, location.end));
+    }
+    removed
+}
+
+fn remove_byte_spans(text: &str, spans: &[(usize, usize)]) -> String {
+    let mut ordered = spans.to_vec();
+    ordered.sort_by_key(|(start, end)| (*start, *end));
+    let mut output = String::new();
+    let mut cursor = 0;
+    for (start, end) in ordered {
+        if start >= cursor {
+            output.push_str(js::slice(text, cursor, start));
+            output.push(' ');
+        }
+        cursor = cursor.max(end);
+    }
+    output.push_str(js::slice(text, cursor, text.len()));
+    normalize_whitespace(&output)
 }
 
 pub(crate) fn trailing_filler_patterns() -> &'static [Regex] {
@@ -139,7 +227,6 @@ fn prefix_filler_patterns() -> &'static [Regex] {
     REGEXES.get_or_init(|| {
         [
             r"^[\p{Emoji}\p{Emoji_Modifier}\p{Emoji_Component}\x{FE0F}\x{200D}\s!?.,:;-]+",
-            r"(?i)^\s*hey siri i mean claude\b[\s,:-]*",
             r"(?i)^\s*(?:hey|yo|pls|please)\b[\s,:-]*",
         ]
         .into_iter()

@@ -92,6 +92,32 @@ struct CoreAIModelParsingTests {
         #expect(calendar.event?.descriptionText == "bring the draft")
     }
 
+    @Test("keeps the subtractive title instead of dropping words tagged O by the model")
+    func mergerPreservesSubtractiveTitle() {
+        let task = CoreAIEntityMerger.apply(
+            [
+                CoreAIEntity(field: "title", text: "learning first dance", startOffset: 0, endOffset: 20, confidence: 0.9),
+                CoreAIEntity(field: "title", text: "the key", startOffset: 24, endOffset: 31, confidence: 0.8),
+            ],
+            to: CapturePreviewResult(
+                kind: "task",
+                confidence: 1,
+                task: CapturePreviewTaskDraft(title: "learning first dance in the key of G")
+            )
+        )
+        #expect(task.task?.title == "learning first dance in the key of G")
+
+        let event = CoreAIEntityMerger.apply(
+            [CoreAIEntity(field: "title", text: "in conversation", startOffset: 0, endOffset: 15, confidence: 0.9)],
+            to: CapturePreviewResult(
+                kind: "calendar-event",
+                confidence: 1,
+                event: CapturePreviewCalendarEventDraft(title: "In Conversation with Priya Sharma")
+            )
+        )
+        #expect(event.event?.title == "In Conversation with Priya Sharma")
+    }
+
     private func makeArtifactRoot() throws -> URL {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("kalandar-coreai-fixture-\(UUID().uuidString)", isDirectory: true)

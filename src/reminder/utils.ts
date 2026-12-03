@@ -184,7 +184,7 @@ const smartTitleCase = (input: string): string => {
   return output;
 };
 
-export const extractTitle = (input: string): string => {
+export const extractTitle = (input: string, scheduleRemoved = false): string => {
   let working = input;
   for (const pattern of START_STRIP_PATTERNS) {
     working = working.replace(pattern, '');
@@ -207,7 +207,12 @@ export const extractTitle = (input: string): string => {
     .replace(/\s+/g, ' ')
     .trim();
   working = stripReminderLeadPrefix(working);
-  working = stripLeadingTitleFiller(stripTrailingDanglingPreposition(stripResidualTemporalTokens(working)));
+  const temporalStripped = stripResidualTemporalTokens(working);
+  const temporalRemoved = scheduleRemoved || temporalStripped !== working;
+  const preserveTrailingIn = /\b(?:check|log|sign|drop|fill|get)\s+in$/i.test(temporalStripped);
+  working = stripLeadingTitleFiller(
+    preserveTrailingIn ? temporalStripped : stripTrailingDanglingPreposition(temporalStripped, temporalRemoved),
+  );
 
   const uniqueWords = working.split(/\s+/).filter(Boolean);
   const deduped: string[] = [];

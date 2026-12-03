@@ -60,7 +60,8 @@ const PROJECT_CHAIN_RESERVED =
 const WEEKDAY_OR_MONTH_REGEX =
   /^(?:mon(?:day)?|tue(?:s|sday)?|wed(?:nesday)?|thu(?:r|rs|rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?|january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)$/i;
 const NEGATED_PRIORITY_REGEX = /\b(?:not|non)[\s-]*(?:urgent|important|critical)\b/gi;
-const CONTEXTUAL_WITH_LEAD_REGEX = /^\s*(?:meeting|meet(?:ing)?|sync|chat|coffee|lunch|dinner|breakfast|call|review)\s+with\b/i;
+const CONTEXTUAL_WITH_LEAD_REGEX =
+  /^\s*(?:meeting|meet(?:ing)?|sync|chat|coffee|lunch|dinner|breakfast|call|review|(?:in\s+)?conversation|discussion|talk|interview|catch[\s-]?up|session)\s+with\b/i;
 
 const normalizeTokenWhitespace = (input: string): string => input.replace(/\s+/g, ' ').trim();
 
@@ -778,4 +779,4 @@ export const buildTaskTitle = (input: string): { title: string; confidence: numb
 };
 
 export const getKnownAssigneeSet = (values?: string[]): Set<string> =>
-  new Set((values || DEFAULT_KNOWN_ASSIGNEES).map((value) => value.trim().toLowerCase()).filter(Boolean));
+  new Set((values ?? []).map((value) => value.trim().toLowerCase()).filter(Boolean));

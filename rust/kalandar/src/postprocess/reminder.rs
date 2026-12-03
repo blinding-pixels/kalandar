@@ -67,8 +67,8 @@ const ACRONYM_MAP: &[(&str, &str)] = &[
     ("ux", "UX"),
 ];
 
-pub(crate) fn finalize_reminder_title(working: &str) -> String {
-    extract_title(working)
+pub(crate) fn finalize_reminder_title(working: &str, schedule_removed: bool) -> String {
+    extract_title(working, schedule_removed)
 }
 
 fn lookup(table: &[(&str, &'static str)], key: &str) -> Option<&'static str> {
@@ -131,7 +131,8 @@ fn smart_title_case(input: &str) -> String {
     output
 }
 
-fn extract_title(input: &str) -> String {
+fn extract_title(input: &str, schedule_removed: bool) -> String {
+    static TRAILING_IN: OnceLock<Regex> = OnceLock::new();
     let mut working = input.to_string();
     for pattern in start_strip_patterns() {
         working = replace_first(pattern, &working, "");
@@ -145,10 +146,17 @@ fn extract_title(input: &str) -> String {
     }
     working = normalize_whitespace(&working);
     working = strip_reminder_lead_prefix(&working);
-    working = strip_leading_title_filler(&strip_trailing_dangling_preposition(
-        &strip_residual_temporal_tokens(&working),
-        false,
-    ));
+    let temporal_stripped = strip_residual_temporal_tokens(&working);
+    let temporal_removed = schedule_removed || temporal_stripped != working;
+    let preserve_trailing_in = js::test(
+        TRAILING_IN.get_or_init(|| js::regex(r"(?i)\b(?:check|log|sign|drop|fill|get)\s+in$")),
+        &temporal_stripped,
+    );
+    working = strip_leading_title_filler(&if preserve_trailing_in {
+        temporal_stripped
+    } else {
+        strip_trailing_dangling_preposition(&temporal_stripped, temporal_removed)
+    });
 
     let mut deduped: Vec<&str> = Vec::new();
     for word in js::words(&working) {

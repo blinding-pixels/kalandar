@@ -7,25 +7,7 @@ export const PRIORITY_ORDER: Record<Exclude<TaskPriority, null>, number> = {
   low: 1,
 };
 
-export const DEFAULT_KNOWN_ASSIGNEES = [
-  'alex',
-  'diego',
-  'jake',
-  'james',
-  'jamie',
-  'jen',
-  'jester',
-  'john',
-  'lee',
-  'mark',
-  'mike',
-  'maria',
-  'nate',
-  'priya',
-  'rachel',
-  'sam',
-  'sarah',
-];
+export const DEFAULT_KNOWN_ASSIGNEES: string[] = [];
 
 export const TITLE_WORD_CORRECTIONS: Record<string, string> = {
   adn: 'and',

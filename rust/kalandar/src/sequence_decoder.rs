@@ -43,7 +43,23 @@ impl SequenceDecoderError {
             Self::InvalidSidecar => "sequence-decoder-invalid-sidecar",
         }
     }
+
+    pub fn message(&self) -> &'static str {
+        match self {
+            Self::InvalidLabels => "Sequence decoder labels are invalid.",
+            Self::InvalidLogits => "Sequence decoder logits shape is invalid.",
+            Self::InvalidSidecar => "Sequence decoder sidecar is invalid.",
+        }
+    }
 }
+
+impl std::fmt::Display for SequenceDecoderError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} ({})", self.message(), self.code())
+    }
+}
+
+impl std::error::Error for SequenceDecoderError {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WhitespaceWord {

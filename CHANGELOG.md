@@ -4,14 +4,16 @@
 
 ### Changed
 
-- **The Rust `CaptureParser` now uses the models.** It used to run each family's model once on a fixed sample and build every field with rules. Now each preview runs the family model on the line itself:
+- **The Rust `CaptureParser` now uses the models.** It used to run each family's model once on a fixed sample and build every field with rules. Now each preview runs the family model on the original line itself:
   - the schedule spans go to the `kalandar-dates` resolver;
-  - the title comes from the model's title spans;
-  - assignee, tags, status, project and priority stay with the rules, which win there.
-  On blind set 2 the Rust pipeline gets 215/278 task, 168/238 calendar and 156/234 reminder items right, against 83, 49 and 38 for the Rust rules.
-- **Reminders resolve on the original line.** Prefix stripping ("remind me to") now applies to the title only. Lines that start with a time ("17:00 timesheet") get a trigger again, and lead times apply.
+  - reminder location spans are extracted from the reminder model;
+  - titles stay subtractive (full sentence minus verified schedule and extracted fields) across Rust, TypeScript, and Swift Core AI so unknown words are never silently dropped;
+  - assignee, tags, status, project and priority stay with the rules.
+- **Reminders resolve on the original line.** Prefix stripping ("remind me to") now applies to the title only. Lines that start with a time ("17:00 timesheet") get a trigger again, lead times apply, and dangling schedule prepositions ("for tomorrow at noon") are trimmed when a schedule phrase is removed.
 - `preview_capture_rules` is unchanged and still matches the frozen oracle goldens.
-- **The preview takes the caller's settings.** `CapturePreviewRequest` has a `settings` field (not serialized). When set, times of day, meal times, the default notification time, week start, weekend, day start, event length and holidays come from it for every kind, reminders included; when absent the defaults apply as before.
+- **The preview takes the caller's settings.** `CapturePreviewRequest` has a `settings` field (not serialized). When set, times of day, meal times, the default notification time, week start, weekend, day start, event length and holidays come from it for every kind, reminders included; when absent the defaults apply as before. Caller `locale` is preserved for reminders even when custom settings are passed.
+- **Ordinal dates with relative month offsets.** `kalandar-dates` now resolves phrases like "on the 5th in 2 months" and "in 2 months on the 5th" into the target month (in Rust and the rebuilt WebAssembly bundle).
+- **Per-instance Rust runtime, warm-up, and stricter errors.** `CaptureParser` now owns per-family ONNX session locks, a shared tokenizer vocabulary, `warm_up()`, and `last_error_detail()`. `CaptureParserError` and `SequenceDecoderError` implement `Display` and `std::error::Error`, invalid time zones and timestamps are rejected instead of falling back to UTC, and hardcoded benchmark names/phrases were removed from task and reminder rules.
 
 ### Security
 

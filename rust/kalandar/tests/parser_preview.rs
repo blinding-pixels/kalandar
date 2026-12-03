@@ -597,3 +597,190 @@ fn preview_capture_reads_times_of_day_from_the_callers_settings() {
     assert_eq!(default.as_deref(), Some("19:00"));
     assert_eq!(custom.as_deref(), Some("18:30"));
 }
+
+#[test]
+fn preview_capture_preserves_locale_for_reminders_even_with_custom_settings() {
+    let holiday_request = CapturePreviewRequest {
+        text: "remind me to buy turkey on Thanksgiving".to_string(),
+        now_iso: Some("2026-01-15T12:00:00.000Z".to_string()),
+        timezone: "UTC".to_string(),
+        locale: Some("en-CA".to_string()),
+        known_assignees: None,
+        settings: Some(Settings::default()),
+    };
+    let day_first_request = CapturePreviewRequest {
+        text: "remind me to pay rent on 03/04".to_string(),
+        now_iso: Some("2026-01-15T12:00:00.000Z".to_string()),
+        timezone: "Europe/London".to_string(),
+        locale: Some("en-GB".to_string()),
+        known_assignees: None,
+        settings: Some(Settings {
+            day_first: true,
+            ..Settings::default()
+        }),
+    };
+    let start_date = |result: CapturePreviewResult| {
+        result
+            .schedule
+            .and_then(|s| s.start)
+            .map(|m| m.date)
+    };
+
+    assert_eq!(
+        start_date(kalandar::preview_capture_rules(holiday_request.clone())).as_deref(),
+        Some("2026-10-12")
+    );
+    assert_eq!(
+        start_date(kalandar::preview_capture_rules(day_first_request.clone())).as_deref(),
+        Some("2026-04-03")
+    );
+
+    if let Some(parser) = parser() {
+        assert_eq!(
+            start_date(parser.preview_capture(holiday_request)).as_deref(),
+            Some("2026-10-12")
+        );
+        assert_eq!(
+            start_date(parser.preview_capture(day_first_request)).as_deref(),
+            Some("2026-04-03")
+        );
+    }
+}
+
+#[test]
+fn preview_capture_rejects_unknown_timezones_and_invalid_timestamps() {
+    let bad_tz = kalandar::preview_capture_rules(CapturePreviewRequest {
+        text: "task: buy milk tomorrow".to_string(),
+        now_iso: Some("2026-05-04T12:00:00.000Z".to_string()),
+        timezone: "Mars/Olympus_Mons".to_string(),
+        locale: Some("en-US".to_string()),
+        known_assignees: None,
+        settings: None,
+    });
+    assert_eq!(bad_tz.kind, "unsupported");
+    assert_eq!(
+        bad_tz.unavailable_reason.as_deref(),
+        Some("capture-timezone-invalid")
+    );
+
+    let bad_now = kalandar::preview_capture_rules(CapturePreviewRequest {
+        text: "task: buy milk tomorrow".to_string(),
+        now_iso: Some("not-a-timestamp".to_string()),
+        timezone: "UTC".to_string(),
+        locale: Some("en-US".to_string()),
+        known_assignees: None,
+        settings: None,
+    });
+    assert_eq!(bad_now.kind, "unsupported");
+    assert_eq!(
+        bad_now.unavailable_reason.as_deref(),
+        Some("capture-timestamp-invalid")
+    );
+}
+
+#[test]
+fn preview_capture_preserves_full_titles_and_trims_dangling_schedule_prepositions() {
+    let request = |text: &str| CapturePreviewRequest {
+        text: text.to_string(),
+        now_iso: Some("2026-12-03T07:00:00.000Z".to_string()),
+        timezone: "Asia/Kolkata".to_string(),
+        locale: Some("en-IN".to_string()),
+        known_assignees: None,
+        settings: None,
+    };
+
+    let check = |run: &dyn Fn(CapturePreviewRequest) -> CapturePreviewResult| {
+        let dance = run(request("learning first dance in the key of G"));
+        assert_eq!(dance.kind, "task");
+        assert_eq!(
+            dance.task.as_ref().map(|t| t.title.as_str()),
+            Some("learning first dance in the key of G")
+        );
+
+        let dance_dated = run(request("learning first dance in the key of G tomorrow"));
+        assert_eq!(
+            dance_dated.task.as_ref().map(|t| t.title.as_str()),
+            Some("learning first dance in the key of G")
+        );
+
+        let convo = run(request("in conversation with priya sharma tomorrow at 5pm"));
+        assert_eq!(convo.kind, "calendar-event");
+        assert_eq!(
+            convo.event.as_ref().and_then(|e| e.title.as_deref()),
+            Some("In Conversation with Priya Sharma")
+        );
+
+        let convo_task = run(request("task: in conversation with Priya Sharma tomorrow"));
+        assert_eq!(convo_task.kind, "task");
+        assert_eq!(
+            convo_task.task.as_ref().map(|t| t.title.as_str()),
+            Some("in conversation with Priya Sharma")
+        );
+        assert!(convo_task
+            .task
+            .as_ref()
+            .is_some_and(|t| t.assignees.is_empty()));
+
+        let plumber = run(request("Remind me to Call the plumber for tomorrow at noon"));
+        assert_eq!(plumber.kind, "reminder");
+        assert_eq!(
+            plumber.reminder.as_ref().map(|r| r.title.as_str()),
+            Some("Call the Plumber")
+        );
+
+        let wedding = run(request("Raj and Priyas wedding on the 5th in 2 months"));
+        assert_eq!(wedding.kind, "calendar-event");
+        assert_eq!(
+            wedding.event.as_ref().and_then(|e| e.title.as_deref()),
+            Some("Raj and Priyas Wedding")
+        );
+        assert!(wedding
+            .event
+            .as_ref()
+            .is_some_and(|e| e.attendees.is_empty()));
+        assert_eq!(
+            wedding
+                .schedule
+                .as_ref()
+                .and_then(|s| s.start.as_ref())
+                .map(|m| m.date.as_str()),
+            Some("2027-02-05")
+        );
+
+        let jester = run(request("task: buy gift for jester"));
+        assert_eq!(jester.kind, "task");
+        assert!(jester
+            .task
+            .as_ref()
+            .is_some_and(|t| t.assignees.is_empty()));
+    };
+
+    check(&kalandar::preview_capture_rules);
+
+    if let Some(parser) = parser() {
+        parser.warm_up().expect("warm_up should load all bundles");
+        check(&|req| parser.preview_capture(req));
+
+        let loc = parser.preview_capture(request(
+            "remind me to buy milk at Trader Joe's tomorrow",
+        ));
+        assert_eq!(loc.kind, "reminder");
+        assert_eq!(
+            loc.reminder.as_ref().and_then(|r| r.location.as_deref()),
+            Some("Trader Joe's")
+        );
+        assert_eq!(
+            loc.reminder.as_ref().map(|r| r.title.as_str()),
+            Some("Buy Milk")
+        );
+    }
+}
+
+#[test]
+fn capture_parser_error_implements_display_and_std_error() {
+    let error = kalandar::CaptureParserError::SessionLoadFailed;
+    let as_std_error: &dyn std::error::Error = &error;
+    let formatted = format!("{as_std_error}");
+    assert!(formatted.contains(error.code()));
+    assert!(formatted.contains(error.message()));
+}

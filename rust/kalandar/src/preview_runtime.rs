@@ -1,14 +1,12 @@
 use super::calendar_lightweight::parse_calendar_preview;
 #[cfg(feature = "onnx")]
-use super::capture_spans::ModelCaptureSpans;
+use super::capture_spans::{CaptureParserRuntime, ModelCaptureSpans};
 use super::capture_spans::{CaptureSpanSource, RuleCaptureSpans};
 use super::intent::{classify_intent_embedded, CaptureIntent, IntentKind, IntentRoute};
 use super::intent_rules::normalize_js_whitespace;
-use super::postprocess::finalize_reminder_title;
 use super::reminder_lightweight::parse_reminder_preview;
+use super::schedule::validate_request_context;
 use super::task_lightweight::parse_task_preview;
-#[cfg(feature = "onnx")]
-use super::{intent_manifest::classify_intent, CaptureParserArtifactManifest};
 use super::{
     CaptureParserError, CapturePreviewCandidate, CapturePreviewRequest, CapturePreviewResult,
     CapturePreviewWarning,
@@ -22,11 +20,11 @@ enum Family {
 
 #[cfg(feature = "onnx")]
 pub fn preview_capture(
-    manifest: &CaptureParserArtifactManifest,
+    runtime: &CaptureParserRuntime,
     request: CapturePreviewRequest,
 ) -> CapturePreviewResult {
-    let spans = ModelCaptureSpans::new(manifest);
-    let result = preview_with(request, |text| classify_intent(manifest, text), &spans);
+    let spans = ModelCaptureSpans::new(runtime);
+    let result = preview_with(request, |text| runtime.classify_intent(text), &spans);
     match spans.take_failure() {
         Some(error) => unsupported_from_error(error),
         None => result,
@@ -46,6 +44,10 @@ fn preview_with(
     route: impl Fn(&str) -> Result<IntentRoute, CaptureParserError>,
     spans: &dyn CaptureSpanSource,
 ) -> CapturePreviewResult {
+    if let Err((code, message)) = validate_request_context(&request) {
+        return CapturePreviewResult::unsupported(code, message);
+    }
+
     let text = normalize_js_whitespace(&request.text);
     if text.is_empty() {
         return text_required();
@@ -60,6 +62,11 @@ fn preview_with(
             if payload.is_empty() {
                 return text_required();
             }
+            let routed_intent = if family == Family::Task {
+                route(payload).ok()
+            } else {
+                None
+            };
             return family_result(
                 family,
                 payload,
@@ -68,12 +75,13 @@ fn preview_with(
                 Vec::new(),
                 Vec::new(),
                 spans,
+                routed_intent,
             );
         }
     }
 
-    let route = match route(&text) {
-        Ok(route) => route,
+    let route_result = match route(&text) {
+        Ok(route_result) => route_result,
         Err(error) => return unsupported_from_error(error),
     };
     let CaptureIntent {
@@ -81,8 +89,8 @@ fn preview_with(
         candidates,
         warnings,
         ..
-    } = route.capture_intent();
-    let family = match route.intent {
+    } = route_result.capture_intent();
+    let family = match route_result.intent {
         IntentKind::Task => Family::Task,
         IntentKind::Calendar => Family::Calendar,
         IntentKind::Reminder => Family::Reminder,
@@ -93,10 +101,18 @@ fn preview_with(
         }
     };
     family_result(
-        family, &text, &request, confidence, candidates, warnings, spans,
+        family,
+        &text,
+        &request,
+        confidence,
+        candidates,
+        warnings,
+        spans,
+        Some(route_result),
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn family_result(
     family: Family,
     text: &str,
@@ -105,10 +121,11 @@ fn family_result(
     candidates: Vec<CapturePreviewCandidate>,
     intent_warnings: Vec<CapturePreviewWarning>,
     spans: &dyn CaptureSpanSource,
+    routed_intent: Option<IntentRoute>,
 ) -> CapturePreviewResult {
     let mut result = match family {
         Family::Task => {
-            let parsed = parse_task_preview(text, request, spans);
+            let parsed = parse_task_preview(text, request, spans, routed_intent);
             CapturePreviewResult::task(parsed.draft, confidence, candidates, parsed.warnings)
                 .with_schedule(parsed.schedule)
         }
@@ -124,18 +141,6 @@ fn family_result(
             result
         }
     };
-    if let Some(title) = spans.model_title() {
-        if let Some(task) = result.task.as_mut() {
-            task.title = title;
-        } else if let Some(reminder) = result.reminder.as_mut() {
-            let finalized = finalize_reminder_title(&title);
-            if !finalized.is_empty() {
-                reminder.title = finalized;
-            }
-        } else if let Some(event) = result.event.as_mut() {
-            event.title = Some(title);
-        }
-    }
     result.warnings = intent_warnings.into_iter().chain(result.warnings).collect();
     result
 }
@@ -154,18 +159,5 @@ fn strip_prefix_case_insensitive<'a>(text: &'a str, prefix: &str) -> Option<&'a 
 }
 
 fn unsupported_from_error(error: CaptureParserError) -> CapturePreviewResult {
-    CapturePreviewResult::unsupported(
-        error.code(),
-        match error {
-            CaptureParserError::NotWired => "Capture preview is not wired.",
-            CaptureParserError::ManifestMissing => "Capture parser manifest is missing.",
-            CaptureParserError::ManifestInvalid => "Capture parser manifest is invalid.",
-            CaptureParserError::ArtifactMissing => "Capture parser artifact is missing.",
-            CaptureParserError::ArtifactIntegrityMismatch => {
-                "Capture parser artifact integrity verification failed."
-            }
-            CaptureParserError::SessionLoadFailed => "Capture parser session could not be loaded.",
-            CaptureParserError::InferenceFailed => "Capture parser inference failed.",
-        },
-    )
+    CapturePreviewResult::unsupported(error.code(), error.message())
 }

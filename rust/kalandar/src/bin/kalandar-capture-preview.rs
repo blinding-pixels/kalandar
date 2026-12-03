@@ -82,18 +82,5 @@ fn parse_options() -> Result<CliOptions, String> {
 }
 
 fn unsupported_from_error(error: CaptureParserError) -> CapturePreviewResult {
-    CapturePreviewResult::unsupported(
-        error.code(),
-        match error {
-            CaptureParserError::NotWired => "Capture preview is not wired.",
-            CaptureParserError::ManifestMissing => "Capture parser manifest is missing.",
-            CaptureParserError::ManifestInvalid => "Capture parser manifest is invalid.",
-            CaptureParserError::ArtifactMissing => "Capture parser artifact is missing.",
-            CaptureParserError::ArtifactIntegrityMismatch => {
-                "Capture parser artifact integrity verification failed."
-            }
-            CaptureParserError::SessionLoadFailed => "Capture parser session could not be loaded.",
-            CaptureParserError::InferenceFailed => "Capture parser inference failed.",
-        },
-    )
+    CapturePreviewResult::unsupported(error.code(), error.message())
 }

@@ -77,6 +77,10 @@ pub enum Token {
     },
     MidMonth(bool),
     OrdinalNextMonth(u32),
+    OrdinalMonthsAhead {
+        day: u32,
+        months: u32,
+    },
     NthWeekdayInMonth(i8, chrono::Weekday, u32),
     WeekdayRange(chrono::Weekday, chrono::Weekday),
     AllDay,
@@ -913,6 +917,73 @@ pub fn scan(text: &str, scope: HolidayScope) -> Vec<Piece> {
             push(whole.start(), whole.end(), Token::OrdinalNextMonth(day));
         }
     }
+    let parse_month_count = |raw: &str| -> Option<u32> {
+        let count = number_value(raw)?;
+        if count.fract() != 0.0 || count < 1.0 || count > 120.0 {
+            return None;
+        }
+        Some(count as u32)
+    };
+    let parse_ordinal_any = |raw: &str| -> Option<u32> {
+        let trimmed = raw.trim();
+        let digits = trimmed
+            .trim_end_matches(|c: char| c.is_ascii_alphabetic())
+            .parse::<u32>()
+            .ok()
+            .filter(|d| (1..=31).contains(d));
+        digits.or_else(|| ordinal_word_value(trimmed))
+    };
+    const MONTH_AMOUNT: &str =
+        r"(?:\d+|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)";
+    const ORDINAL_ANY: &str = r"(?:\d{1,2}(?:st|nd|rd|th)|twenty[\s-]first|twenty[\s-]second|twenty[\s-]third|twenty[\s-]fourth|twenty[\s-]fifth|twenty[\s-]sixth|twenty[\s-]seventh|twenty[\s-]eighth|twenty[\s-]ninth|thirty[\s-]first|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|thirteenth|fourteenth|fifteenth|sixteenth|seventeenth|eighteenth|nineteenth|twentieth|thirtieth)";
+    let ordinal_then_months = re_fmt!(
+        r"(?i)\b(?:(?:on|by|before|until|till|for)\s+)?the\s+({})\s*(?:,\s*)?(?:in\s+({})\s+months?|({})\s+months?\s+from\s+now)\b",
+        ORDINAL_ANY,
+        MONTH_AMOUNT,
+        MONTH_AMOUNT
+    );
+    for c in ordinal_then_months.captures_iter(text) {
+        let (Some(whole), Some(ord)) = (c.get(0), c.get(1)) else {
+            continue;
+        };
+        let Some(months_raw) = c.get(2).or_else(|| c.get(3)) else {
+            continue;
+        };
+        if let (Some(day), Some(months)) = (
+            parse_ordinal_any(ord.as_str()),
+            parse_month_count(months_raw.as_str()),
+        ) {
+            push(
+                whole.start(),
+                whole.end(),
+                Token::OrdinalMonthsAhead { day, months },
+            );
+        }
+    }
+    let months_then_ordinal = re_fmt!(
+        r"(?i)\b(?:in\s+({})\s+months?|({})\s+months?\s+from\s+now)\s*(?:,\s*)?(?:on\s+|by\s+|before\s+)?the\s+({})\b",
+        MONTH_AMOUNT,
+        MONTH_AMOUNT,
+        ORDINAL_ANY
+    );
+    for c in months_then_ordinal.captures_iter(text) {
+        let (Some(whole), Some(ord)) = (c.get(0), c.get(3)) else {
+            continue;
+        };
+        let Some(months_raw) = c.get(1).or_else(|| c.get(2)) else {
+            continue;
+        };
+        if let (Some(day), Some(months)) = (
+            parse_ordinal_any(ord.as_str()),
+            parse_month_count(months_raw.as_str()),
+        ) {
+            push(
+                whole.start(),
+                whole.end(),
+                Token::OrdinalMonthsAhead { day, months },
+            );
+        }
+    }
     let ordinal_word = re!(
         r"(?i)\b(?:(?:on|by|before|until|till|for)\s+)?the\s+(twenty[\s-]first|twenty[\s-]second|twenty[\s-]third|twenty[\s-]fourth|twenty[\s-]fifth|twenty[\s-]sixth|twenty[\s-]seventh|twenty[\s-]eighth|twenty[\s-]ninth|thirty[\s-]first|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|thirteenth|fourteenth|fifteenth|sixteenth|seventeenth|eighteenth|nineteenth|twentieth|thirtieth)\b"
     );
@@ -1057,6 +1128,22 @@ pub fn scan(text: &str, scope: HolidayScope) -> Vec<Piece> {
     pieces.retain(|p| {
         !(matches!(p.token, Token::LeadMinutes(_))
             && shifted.iter().any(|(a, b)| p.start < *b && *a < p.end))
+    });
+    let ordinal_months_ahead: Vec<(usize, usize)> = pieces
+        .iter()
+        .filter(|p| {
+            matches!(
+                p.token,
+                Token::OrdinalNextMonth(_) | Token::OrdinalMonthsAhead { .. }
+            )
+        })
+        .map(|p| (p.start, p.end))
+        .collect();
+    pieces.retain(|p| {
+        !(matches!(p.token, Token::OrdinalDay(_))
+            && ordinal_months_ahead
+                .iter()
+                .any(|(a, b)| p.start < *b && *a < p.end))
     });
     pieces
 }

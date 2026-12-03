@@ -898,3 +898,20 @@ fn typed_magnitudes_past_ten_years_resolve_to_nothing_instead_of_panicking() {
         );
     }
 }
+
+#[test]
+fn ordinal_day_combined_with_relative_month_offset_resolves_target_month() {
+    let now: DateTime<Utc> = "2026-12-03T07:00:00Z".parse().expect("now");
+    let ctx = Context::new(now, chrono_tz::Asia::Kolkata);
+
+    for (line, expected) in [
+        ("Raj and Priyas wedding on the 5th in 2 months", "2027-02-05"),
+        ("wedding on the fifth in two months", "2027-02-05"),
+        ("in 2 months on the 5th", "2027-02-05"),
+        ("review on the 10th, 3 months from now", "2027-03-10"),
+        ("2 months from now on the 5th", "2027-02-05"),
+    ] {
+        let res = resolve_unlabelled(line, Cal, &ctx);
+        assert_eq!(show(&res.start), expected, "line: {line}");
+    }
+}

@@ -326,7 +326,9 @@ enum CoreAIEntityMerger {
         switch result.kind {
         case "task":
             guard var task = result.task else { return result }
-            task.title = first("title") ?? task.title
+            if task.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let title = first("title") {
+                task.title = title
+            }
             task.assignees = normalizedValues(all("assignee"), removing: "@", fallback: task.assignees)
             task.tags = normalizedValues(all("tags"), removing: "#", fallback: task.tags)
             task.projectHint = first("project") ?? task.projectHint
@@ -343,7 +345,9 @@ enum CoreAIEntityMerger {
 
         case "reminder":
             guard var reminder = result.reminder else { return result }
-            reminder.title = first("title") ?? reminder.title
+            if reminder.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let title = first("title") {
+                reminder.title = title
+            }
             reminder.remindAtText = first("trigger_time") ?? reminder.remindAtText
             reminder.leadTimeText = first("lead_time") ?? reminder.leadTimeText
             reminder.recurrenceStartText = first("recurrence_start") ?? reminder.recurrenceStartText
@@ -355,7 +359,9 @@ enum CoreAIEntityMerger {
 
         case "calendar-event":
             guard var event = result.event else { return result }
-            event.title = first("title") ?? event.title
+            if (event.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let title = first("title") {
+                event.title = title
+            }
             event.descriptionText = first("description") ?? event.descriptionText
             event.timeText = first("start_time") ?? event.timeText
             event.endTimeText = first("end_time") ?? event.endTimeText

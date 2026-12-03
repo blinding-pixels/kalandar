@@ -676,6 +676,15 @@ fn apply_piece(draft: &mut Draft, piece: &Piece, line: &str, ctx: &Context) {
                 draft.date = exact(date);
             }
         }
+        Token::OrdinalMonthsAhead { day, months } => {
+            let first = NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap_or(today);
+            if let Some(date) = first
+                .checked_add_months(Months::new(*months))
+                .and_then(|d| d.with_day(*day))
+            {
+                draft.date = exact(date);
+            }
+        }
         Token::NthWeekdayInMonth(position, weekday, month) => {
             let found = (today.year()..=today.year() + 1).find_map(|y| {
                 let date = if *position > 0 {
@@ -1409,6 +1418,8 @@ fn draft_from(
                         | Token::Zone(..)
                         | Token::OrdinalDay(_)
                         | Token::OrdinalRange(..)
+                        | Token::OrdinalNextMonth(_)
+                        | Token::OrdinalMonthsAhead { .. }
                         | Token::NextWeek
                         | Token::EndOfMonth
                         | Token::EndOfWeek

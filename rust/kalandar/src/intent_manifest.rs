@@ -1,18 +1,10 @@
 use super::intent::{classify_intent_with_model, IntentRoute};
 use super::intent_model::{validate_model, TinyIntentModel};
 use super::{CaptureParserArtifactManifest, CaptureParserError, TINY_LINEAR_RUNTIME_KIND};
-use std::{
-    collections::BTreeMap,
-    path::PathBuf,
-    sync::{Arc, Mutex, OnceLock},
-};
+use std::sync::Arc;
 
-pub fn classify_intent(
-    manifest: &CaptureParserArtifactManifest,
-    input: &str,
-) -> Result<IntentRoute, CaptureParserError> {
-    let model = load_tiny_intent_model(manifest)?;
-    Ok(classify_intent_with_model(model.as_ref(), input))
+pub(crate) fn classify_intent_with(model: &TinyIntentModel, input: &str) -> IntentRoute {
+    classify_intent_with_model(model, input)
 }
 
 pub(crate) fn load_tiny_intent_model(
@@ -30,18 +22,6 @@ pub(crate) fn load_tiny_intent_model(
         .iter()
         .find(|file| file.logical_name == "model_json")
         .ok_or(CaptureParserError::ManifestInvalid)?;
-    let key = (
-        manifest.resolve_file_path(model_file),
-        model_file.sha256.clone(),
-    );
-
-    let cache = intent_model_cache()
-        .lock()
-        .expect("intent model cache should lock");
-    if let Some(model) = cache.get(&key) {
-        return Ok(Arc::clone(model));
-    }
-    drop(cache);
 
     let bytes = crate::read_verified_artifact(manifest, model_file)?;
     let parsed: TinyIntentModel =
@@ -50,18 +30,5 @@ pub(crate) fn load_tiny_intent_model(
     if parsed.labels != bundle.labels {
         return Err(CaptureParserError::ManifestInvalid);
     }
-    let parsed = Arc::new(parsed);
-
-    let mut cache = intent_model_cache()
-        .lock()
-        .expect("intent model cache should lock");
-    cache.insert(key, Arc::clone(&parsed));
-    Ok(parsed)
-}
-
-type IntentModelKey = (PathBuf, String);
-
-fn intent_model_cache() -> &'static Mutex<BTreeMap<IntentModelKey, Arc<TinyIntentModel>>> {
-    static CACHE: OnceLock<Mutex<BTreeMap<IntentModelKey, Arc<TinyIntentModel>>>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(BTreeMap::new()))
+    Ok(Arc::new(parsed))
 }
