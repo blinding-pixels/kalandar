@@ -13,6 +13,9 @@ pub struct CapturePreviewRequest {
     pub known_assignees: Option<Vec<String>>,
     #[serde(skip)]
     pub settings: Option<Settings>,
+    /// Leave status words ("blocked", "in progress") in a task's title and read no status.
+    #[serde(skip)]
+    pub skip_status: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

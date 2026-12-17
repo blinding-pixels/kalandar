@@ -102,6 +102,7 @@ struct TaskParseContext<'a> {
     raw_input: String,
     working: String,
     known_assignees: Option<&'a [String]>,
+    skip_status: bool,
     context: Context,
     fields: TaskFields,
     warnings: Vec<CapturePreviewWarning>,
@@ -157,6 +158,7 @@ fn create_task_parse_context<'a>(
         raw_input: normalize_whitespace(input),
         working: normalize_whitespace(input),
         known_assignees: request.known_assignees.as_deref(),
+        skip_status: request.skip_status,
         context: context_for(request),
         fields: TaskFields::default(),
         warnings: Vec::new(),
@@ -173,6 +175,9 @@ fn priority_pass(ctx: &mut TaskParseContext) {
 }
 
 fn status_pass(ctx: &mut TaskParseContext) {
+    if ctx.skip_status {
+        return;
+    }
     let (status, working) = detect_status(&ctx.working);
     ctx.working = working;
     if status.is_some() {

@@ -138,6 +138,7 @@ fn preview_request(
         locale: locale.map(str::to_string),
         known_assignees,
         settings: None,
+        skip_status: false,
     }
 }
 
@@ -345,6 +346,7 @@ fn preview_capture_routes_task_drafts_through_runtime() {
         locale: Some("en-US".to_string()),
         known_assignees: Some(vec!["Sara".to_string()]),
         settings: None,
+        skip_status: false,
     });
 
     assert_eq!(preview.kind, "task");
@@ -371,6 +373,7 @@ fn preview_capture_preserves_contextual_with_phrases_in_task_titles() {
         locale: Some("en-US".to_string()),
         known_assignees: Some(vec!["Sarah".to_string()]),
         settings: None,
+        skip_status: false,
     });
 
     assert_eq!(preview.kind, "task");
@@ -394,6 +397,7 @@ fn preview_capture_preserves_imperative_task_title_prefixes() {
         locale: Some("en-US".to_string()),
         known_assignees: Some(vec!["Nina".to_string(), "Omar".to_string()]),
         settings: None,
+        skip_status: false,
     });
 
     assert_eq!(preview.kind, "task");
@@ -416,6 +420,7 @@ fn preview_capture_routes_reminder_drafts_through_runtime() {
         locale: Some("en-US".to_string()),
         known_assignees: None,
         settings: None,
+        skip_status: false,
     });
 
     assert_eq!(preview.kind, "reminder");
@@ -443,6 +448,7 @@ fn preview_capture_routes_calendar_drafts_through_runtime() {
         locale: Some("en-US".to_string()),
         known_assignees: None,
         settings: None,
+        skip_status: false,
     });
 
     assert_eq!(preview.kind, "calendar-event");
@@ -469,6 +475,7 @@ fn preview_capture_keeps_low_signal_text_as_thought() {
         locale: Some("en-US".to_string()),
         known_assignees: None,
         settings: None,
+        skip_status: false,
     });
 
     assert_eq!(preview.kind, "thought");
@@ -493,6 +500,7 @@ fn preview_capture_includes_the_resolved_schedule() {
         locale: Some("en-US".to_string()),
         known_assignees: None,
         settings: None,
+        skip_status: false,
     });
     let start = preview
         .schedule
@@ -508,6 +516,7 @@ fn preview_capture_includes_the_resolved_schedule() {
         locale: Some("en-US".to_string()),
         known_assignees: None,
         settings: None,
+        skip_status: false,
     });
     let recurrence = preview
         .schedule
@@ -523,6 +532,7 @@ fn preview_capture_includes_the_resolved_schedule() {
         locale: Some("en-US".to_string()),
         known_assignees: None,
         settings: None,
+        skip_status: false,
     });
     assert!(preview.schedule.is_none());
 }
@@ -539,6 +549,7 @@ fn preview_capture_reads_schedule_spans_from_the_models() {
         locale: None,
         known_assignees: None,
         settings: None,
+        skip_status: false,
     };
 
     let modelled = parser.preview_capture(request(
@@ -580,6 +591,7 @@ fn preview_capture_reads_times_of_day_from_the_callers_settings() {
         locale: Some("en-US".to_string()),
         known_assignees: None,
         settings,
+        skip_status: false,
     };
     let evening_time = |preview: CapturePreviewResult| {
         preview
@@ -607,6 +619,7 @@ fn preview_capture_preserves_locale_for_reminders_even_with_custom_settings() {
         locale: Some("en-CA".to_string()),
         known_assignees: None,
         settings: Some(Settings::default()),
+        skip_status: false,
     };
     let day_first_request = CapturePreviewRequest {
         text: "remind me to pay rent on 03/04".to_string(),
@@ -618,6 +631,7 @@ fn preview_capture_preserves_locale_for_reminders_even_with_custom_settings() {
             day_first: true,
             ..Settings::default()
         }),
+        skip_status: false,
     };
     let start_date = |result: CapturePreviewResult| {
         result
@@ -656,6 +670,7 @@ fn preview_capture_rejects_unknown_timezones_and_invalid_timestamps() {
         locale: Some("en-US".to_string()),
         known_assignees: None,
         settings: None,
+        skip_status: false,
     });
     assert_eq!(bad_tz.kind, "unsupported");
     assert_eq!(
@@ -670,6 +685,7 @@ fn preview_capture_rejects_unknown_timezones_and_invalid_timestamps() {
         locale: Some("en-US".to_string()),
         known_assignees: None,
         settings: None,
+        skip_status: false,
     });
     assert_eq!(bad_now.kind, "unsupported");
     assert_eq!(
@@ -687,6 +703,7 @@ fn preview_capture_preserves_full_titles_and_trims_dangling_schedule_preposition
         locale: Some("en-IN".to_string()),
         known_assignees: None,
         settings: None,
+        skip_status: false,
     };
 
     let check = |run: &dyn Fn(CapturePreviewRequest) -> CapturePreviewResult| {
@@ -783,4 +800,22 @@ fn capture_parser_error_implements_display_and_std_error() {
     let formatted = format!("{as_std_error}");
     assert!(formatted.contains(error.code()));
     assert!(formatted.contains(error.message()));
+}
+
+#[test]
+fn skip_status_keeps_status_words_in_task_titles() {
+    for (text, title) in [
+        ("task: blocked: email the TA", "blocked email the TA"),
+        (
+            "task: call mom while waiting for the bus",
+            "call mom while waiting for the bus",
+        ),
+    ] {
+        let preview = kalandar::preview_capture_rules(CapturePreviewRequest {
+            skip_status: true,
+            ..preview_request(text, "UTC", None, None)
+        });
+        let task = preview.task.expect("the line is a task");
+        assert_eq!((task.title.as_str(), task.status), (title, None));
+    }
 }
